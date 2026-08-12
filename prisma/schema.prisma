@@ -1,0 +1,311 @@
+// Prisma schema for Quantum Security Scanner & Migration Advisor
+// PostgreSQL datasource exclusively
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  SECURITY_ANALYST
+  VIEWER
+}
+
+enum Criticality {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum Exposure {
+  INTERNAL
+  DMZ
+  PARTNER
+  PUBLIC
+}
+
+enum DataSensitivity {
+  PUBLIC
+  INTERNAL
+  CONFIDENTIAL
+  RESTRICTED
+}
+
+enum MigrationStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  BLOCKED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ScanType {
+  MANUAL
+  FILE_IMPORT
+  CERTIFICATE
+}
+
+enum ScanStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum TaskPriority {
+  P1
+  P2
+  P3
+  P4
+}
+
+model Organization {
+  id                  String          @id @default(uuid())
+  name                String
+  industry            String          @default("Financial & Cloud Services")
+  description         String?
+  complianceFramework String          @default("NIST PQC / CNSA 2.0")
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  users               User[]
+  assets              Asset[]
+  certificates        Certificate[]
+  scans               Scan[]
+  riskRules           RiskRule[]
+  migrationPlans      MigrationPlan[]
+  auditLogs           AuditLog[]
+  reports             Report[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String        @id @default(uuid())
+  email          String        @unique
+  passwordHash   String
+  name           String
+  role           Role          @default(VIEWER)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  auditLogs      AuditLog[]
+
+  @@map("users")
+}
+
+model Asset {
+  id                 String          @id @default(uuid())
+  organizationId     String
+  organization       Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name               String
+  type               String          // Web Server, API Gateway, Database, VPN Gateway, etc.
+  environment        String          @default("Production") // Production, Staging, DMZ, Internal
+  owner              String          @default("Infrastructure Team")
+  criticality        Criticality     @default(HIGH)
+  algorithm          String          // RSA, ECC, ECDSA, AES-256, ML-KEM, etc.
+  keySize            Int             // 2048, 256, 768, etc.
+  protocol           String          @default("TLS 1.3")
+  exposure           Exposure        @default(PUBLIC)
+  dataSensitivity    DataSensitivity @default(CONFIDENTIAL)
+  migrationStatus    MigrationStatus @default(NOT_STARTED)
+  description        String?
+  cryptoAgilityScore Float           @default(50.0)
+  isSimulated        Boolean         @default(false)
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  profile            CryptographicProfile?
+  riskAssessments    RiskAssessment[]
+  certificates       Certificate[]
+  scans              Scan[]
+  migrationTasks     MigrationTask[]
+
+  @@map("assets")
+}
+
+model CryptographicProfile {
+  id               String    @id @default(uuid())
+  assetId          String    @unique
+  asset            Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  isPqcReady       Boolean   @default(false)
+  quantumRiskScore Float     @default(0.0)
+  quantumRiskLevel RiskLevel @default(HIGH)
+  reason           String
+  recommendations  String
+  lastScannedAt    DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@map("cryptographic_profiles")
+}
+
+model Certificate {
+  id                 String        @id @default(uuid())
+  organizationId     String
+  organization       Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assetId            String?
+  asset              Asset?        @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  name               String
+  subject            String
+  issuer             String
+  validFrom          DateTime
+  validUntil         DateTime
+  algorithm          String
+  keySize            Int
+  signatureAlgorithm String
+  keyUsage           String?
+  serialNumber       String?
+  rawPem             String?       @db.Text
+  isPqcReady         Boolean       @default(false)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  @@map("certificates")
+}
+
+model Scan {
+  id              String       @id @default(uuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assetId         String?
+  asset           Asset?       @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  scanType        ScanType     @default(MANUAL)
+  status          ScanStatus   @default(COMPLETED)
+  findingsSummary String?      @db.Text
+  rawInput        String?      @db.Text
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@map("scans")
+}
+
+model RiskAssessment {
+  id                   String      @id @default(uuid())
+  assetId              String
+  asset                Asset       @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  score                Float       // 0 - 100
+  level                RiskLevel   @default(HIGH)
+  algorithmRiskScore   Float       @default(0.0) // 0 - 40
+  criticalityScore     Float       @default(0.0) // 0 - 20
+  exposureScore        Float       @default(0.0) // 0 - 15
+  dataSensitivityScore Float       @default(0.0) // 0 - 15
+  complexityScore      Float       @default(0.0) // 0 - 10
+  explanation          String      @db.Text
+  recommendations      String      @db.Text
+  calculatedAt         DateTime    @default(now())
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  @@map("risk_assessments")
+}
+
+model RiskRule {
+  id              String       @id @default(uuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name            String
+  ruleType        String       // ALGORITHM, CRITICALITY, EXPOSURE, SENSITIVITY, COMPLEXITY
+  weight          Float        @default(1.0)
+  thresholdHigh   Float        @default(75.0)
+  thresholdMedium Float        @default(50.0)
+  isEnabled       Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@map("risk_rules")
+}
+
+model MigrationPlan {
+  id                   String          @id @default(uuid())
+  organizationId       String
+  organization         Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name                 String
+  description          String?
+  targetReadinessScore Float           @default(85.0)
+  status               MigrationStatus @default(IN_PROGRESS)
+  startedAt            DateTime?
+  completedAt          DateTime?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  tasks                MigrationTask[]
+
+  @@map("migration_plans")
+}
+
+model MigrationTask {
+  id              String          @id @default(uuid())
+  migrationPlanId String
+  migrationPlan   MigrationPlan   @relation(fields: [migrationPlanId], references: [id], onDelete: Cascade)
+  assetId         String?
+  asset           Asset?          @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  phase           String          // Phase 1 - Discovery, Phase 2 - Risk Assessment, etc.
+  title           String
+  description     String?
+  priority        TaskPriority    @default(P2)
+  owner           String          @default("SecOps Lead")
+  status          MigrationStatus @default(NOT_STARTED)
+  deadline        DateTime?
+  estimatedHours  Int             @default(40)
+  actualHours     Int?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@map("migration_tasks")
+}
+
+model AuditLog {
+  id             String        @id @default(uuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String?
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userEmail      String        @default("system@demo.com")
+  action         String
+  entity         String
+  entityId       String?
+  metadata       Json?
+  timestamp      DateTime      @default(now())
+  createdAt      DateTime      @default(now())
+
+  @@map("audit_logs")
+}
+
+model Report {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  title          String
+  reportType     String       @default("EXECUTIVE_SECURITY_SUMMARY")
+  generatedBy    String       @default("SecOps Admin")
+  fileUrl        String?
+  summaryData    Json
+  createdAt      DateTime     @default(now())
+
+  @@map("reports")
+}
+
+model SystemSetting {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  value       String   @db.Text
+  description String?
+  updatedAt   DateTime @updatedAt
+
+  @@map("system_settings")
+}
